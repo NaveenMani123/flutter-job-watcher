@@ -40,7 +40,57 @@ def fetch_remotive():
         yield j["url"], f"{j['title']} at {j['company_name']} (Remotive)"
 
 
-SOURCES = [fetch_remoteok, fetch_wwr, fetch_remotive]
+def fetch_wwr_programming():
+    feed = feedparser.parse("https://weworkremotely.com/categories/remote-programming-jobs.rss")
+    for e in feed.entries:
+        if matches(e.get("title", "") + e.get("summary", "")):
+            yield e.link, f"{e.title} (We Work Remotely)"
+
+
+def fetch_jobicy():
+    url = "https://jobicy.com/api/v2/remote-jobs?count=50&tag=flutter"
+    for j in requests.get(url, headers=HEADERS, timeout=20).json().get("jobs", []):
+        yield j["url"], f"{j.get('jobTitle')} at {j.get('companyName')} (Jobicy)"
+
+
+def fetch_arbeitnow():
+    data = requests.get("https://www.arbeitnow.com/api/job-board-api", headers=HEADERS, timeout=20).json()
+    for j in data.get("data", []):
+        blob = f"{j.get('title', '')} {' '.join(j.get('tags', []))}"
+        if matches(blob):
+            yield j["url"], f"{j['title']} at {j.get('company_name')} (Arbeitnow)"
+
+
+def fetch_workingnomads():
+    data = requests.get("https://www.workingnomads.com/api/exposed_jobs/", headers=HEADERS, timeout=20).json()
+    for j in data:
+        blob = f"{j.get('title', '')} {j.get('tags', '')}"
+        if matches(blob):
+            yield j["url"], f"{j.get('title')} at {j.get('company_name')} (Working Nomads)"
+
+
+def fetch_himalayas():
+    data = requests.get("https://himalayas.app/jobs/api?limit=100", headers=HEADERS, timeout=20).json()
+    for j in data.get("jobs", []):
+        blob = f"{j.get('title', '')} {' '.join(j.get('categories', []) or [])}"
+        link = j.get("applicationLink") or j.get("guid")
+        if link and matches(blob):
+            yield link, f"{j.get('title')} at {j.get('companyName')} (Himalayas)"
+
+
+def fetch_hn_hiring():
+    url = "https://hn.algolia.com/api/v1/search_by_date?query=flutter&tags=comment,ask_hn&hitsPerPage=30"
+    for h in requests.get(url, headers=HEADERS, timeout=20).json().get("hits", []):
+        text = (h.get("comment_text") or "")[:100].replace("\n", " ")
+        if "hiring" in (h.get("story_title") or "").lower():
+            yield (f"https://news.ycombinator.com/item?id={h['objectID']}",
+                   f"HN Who's Hiring: {text}... (Hacker News)")
+
+
+SOURCES = [
+    fetch_remoteok, fetch_wwr, fetch_wwr_programming, fetch_remotive, fetch_jobicy,
+    fetch_arbeitnow, fetch_workingnomads, fetch_himalayas, fetch_hn_hiring,
+]
 
 
 def send(text):
@@ -67,9 +117,10 @@ def main():
     new = {u: t for u, t in found.items() if u not in seen}
 
     if first_run:
-        # Don't flood Telegram with old jobs on the very first run.
-        send(f"✅ Job watcher is live. Marked {len(found)} existing Flutter jobs as seen. "
-             "You'll only get alerts for new ones from now on.")
+        send(f"✅ Job watcher is live. Here are the {len(found)} current Flutter jobs "
+             "(each line shows its source). From now on you'll only get new ones.")
+        for url, title in found.items():
+            send(f"📌 {title}\n{url}")
     else:
         for url, title in new.items():
             send(f"🆕 {title}\n{url}")
