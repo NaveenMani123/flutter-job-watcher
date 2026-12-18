@@ -1,6 +1,7 @@
 """Flutter job watcher: checks remote job feeds and sends new matches to Telegram."""
 import json
 import os
+import re
 import sys
 
 import feedparser
@@ -13,9 +14,25 @@ SEEN_FILE = "seen.json"
 HEADERS = {"User-Agent": "Mozilla/5.0 (job-watcher)"}
 
 
+# Strict: the word Flutter or Dart.
+STRICT = re.compile(r"\b(flutter|dart)\b", re.IGNORECASE)
+# Broader: also general mobile / cross-platform roles that may use Flutter.
+PATTERN = re.compile(
+    r"\b(flutter|dart)\b"
+    r"|\bmobile\s+(app\s+|application\s+)?(developer|engineer)\b"
+    r"|\bcross[- ]platform\b",
+    re.IGNORECASE,
+)
+
+
 def matches(text):
-    text = (text or "").lower()
-    return any(k in text for k in KEYWORDS)
+    """True if the text names Flutter/Dart or a general mobile/cross-platform role."""
+    return bool(PATTERN.search(text or ""))
+
+
+def label(title):
+    """Flag broader mobile roles so you know to check the description for Flutter."""
+    return "🆕" if STRICT.search(title) else "📱 Mobile role, check if Flutter:"
 
 
 def fetch_remoteok():
@@ -29,7 +46,7 @@ def fetch_remoteok():
 def fetch_wwr():
     feed = feedparser.parse("https://weworkremotely.com/remote-jobs.rss")
     for e in feed.entries:
-        if matches(e.get("title", "") + e.get("summary", "")):
+        if matches(e.get("title", "")):
             yield e.link, f"{e.title} (We Work Remotely)"
 
 
@@ -37,20 +54,23 @@ def fetch_remotive():
     url = "https://remotive.com/api/remote-jobs?search=flutter"
     data = requests.get(url, headers=HEADERS, timeout=20).json().get("jobs", [])
     for j in data:
-        yield j["url"], f"{j['title']} at {j['company_name']} (Remotive)"
+        blob = f"{j.get('title', '')} {' '.join(j.get('tags', []) or [])}"
+        if matches(blob):
+            yield j["url"], f"{j['title']} at {j['company_name']} (Remotive)"
 
 
 def fetch_wwr_programming():
     feed = feedparser.parse("https://weworkremotely.com/categories/remote-programming-jobs.rss")
     for e in feed.entries:
-        if matches(e.get("title", "") + e.get("summary", "")):
+        if matches(e.get("title", "")):
             yield e.link, f"{e.title} (We Work Remotely)"
 
 
 def fetch_jobicy():
     url = "https://jobicy.com/api/v2/remote-jobs?count=50&tag=flutter"
     for j in requests.get(url, headers=HEADERS, timeout=20).json().get("jobs", []):
-        yield j["url"], f"{j.get('jobTitle')} at {j.get('companyName')} (Jobicy)"
+        if matches(j.get("jobTitle", "")):
+            yield j["url"], f"{j.get('jobTitle')} at {j.get('companyName')} (Jobicy)"
 
 
 def fetch_arbeitnow():
@@ -120,10 +140,10 @@ def main():
         send(f"✅ Job watcher is live. Here are the {len(found)} current Flutter jobs "
              "(each line shows its source). From now on you'll only get new ones.")
         for url, title in found.items():
-            send(f"📌 {title}\n{url}")
+            send(f"📌 {label(title)} {title}\n{url}")
     else:
         for url, title in new.items():
-            send(f"🆕 {title}\n{url}")
+            send(f"{label(title)} {title}\n{url}")
 
     seen.update(found.keys())
     json.dump(sorted(seen), open(SEEN_FILE, "w"), indent=2)
